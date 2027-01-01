@@ -17,15 +17,11 @@ extern "C" unsigned long long Gow3MetalPresentationTimeNs();
 #endif
 #include "imgui/renderer/imgui_core.h"
 #include "sdl_window.h"
+#include "video_core/renderer_vulkan/auto_hdr.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 
 namespace Vulkan {
-
-static constexpr vk::SurfaceFormatKHR SURFACE_FORMAT_HDR = {
-    .format = vk::Format::eA2B10G10R10UnormPack32,
-    .colorSpace = vk::ColorSpaceKHR::eHdr10St2084EXT,
-};
 
 Swapchain::Swapchain(const Instance& instance_, const Frontend::WindowSDL& window_)
     : instance{instance_}, window{window_}, surface{CreateSurface(instance.GetInstance(), window)} {
@@ -33,7 +29,7 @@ Swapchain::Swapchain(const Instance& instance_, const Frontend::WindowSDL& windo
     FindPresentMode();
 
     Create(window.GetWidth(), window.GetHeight());
-    ImGui::Core::Initialize(instance, window, image_count, surface_format.format);
+    ImGui::Core::Initialize(instance, window, image_count, GetSurfaceFormat().format);
 }
 
 Swapchain::~Swapchain() {
@@ -232,6 +228,8 @@ void Swapchain::FindPresentFormat() {
         }) != formats.end();
     // Also make sure that user allowed us to use HDR
     supports_hdr &= EmulatorSettings.IsHdrAllowed();
+    needs_hdr = AutoHdr::RequiresHdrSwapchain(
+        AutoHdr::ResolveMode(EmulatorSettings.IsHdrAllowed(), supports_hdr, false));
 
     // If there is a single undefined surface format, the device doesn't care, so we'll just use
     // RGBA sRGB.
@@ -239,6 +237,16 @@ void Swapchain::FindPresentFormat() {
         surface_format.format = vk::Format::eR8G8B8A8Unorm;
         surface_format.colorSpace = vk::ColorSpaceKHR::eSrgbNonlinear;
         return;
+    }
+
+    // Prefer an explicit sRGB nonlinear SDR format when VK_EXT_swapchain_colorspace is enabled.
+    for (const vk::SurfaceFormatKHR& sformat : formats) {
+        if ((sformat.format == vk::Format::eR8G8B8A8Unorm ||
+             sformat.format == vk::Format::eB8G8R8A8Unorm) &&
+            sformat.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear) {
+            surface_format = sformat;
+            return;
+        }
     }
 
     // Try to find a suitable format.

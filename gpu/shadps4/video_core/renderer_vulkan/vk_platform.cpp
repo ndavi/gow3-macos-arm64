@@ -202,10 +202,7 @@ std::vector<const char*> GetInstanceExtensions(Frontend::WindowSystemType window
     // Instance enables VK_KHR_swapchain on the device even for offscreen renderer tests.
     // Its instance dependency is required regardless of whether a surface is created.
     extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
-
-    if (EmulatorSettings.IsHdrAllowed()) {
-        extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
-    }
+    extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
 
     if (enable_debug_utils) {
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);

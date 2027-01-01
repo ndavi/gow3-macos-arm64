@@ -348,6 +348,18 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
 #endif
     fsr_pass.Create(device, instance.GetAllocator(), num_images);
     spatial_aa.Create(device,instance.GetAllocator());
+    const auto autohdr_config = AutoHdr::ConfigFromEnvironment();
+    pp_settings.paper_white_nits = autohdr_config.paper_white_nits;
+    pp_settings.peak_nits = autohdr_config.peak_nits;
+    const auto initial_hdr_mode =
+        AutoHdr::ResolveMode(EmulatorSettings.IsHdrAllowed(), swapchain.HasHDR(), false);
+    pp_settings.hdr = static_cast<u32>(initial_hdr_mode);
+    if (initial_hdr_mode == AutoHdr::Mode::AutoHdr) {
+        std::printf("AutoHDR: enabled (HDR10 ST2084 BT.2020, paper_white=%.0f nits, peak=%.0f nits)\n",
+                    pp_settings.paper_white_nits, pp_settings.peak_nits);
+    } else if (EmulatorSettings.IsHdrAllowed()) {
+        std::printf("AutoHDR: unavailable (surface lacks HDR10 ST2084); using SDR\n");
+    }
     pp_pass.Create(device, swapchain.GetSurfaceFormat().format);
     Gow3Overlay::Init(instance, swapchain.GetSurfaceFormat().format, num_images);
 
@@ -415,6 +427,21 @@ Presenter::~Presenter() {
 
 bool Presenter::IsVideoOutSurface(const AmdGpu::ColorBuffer& color_buffer) const {
     return std::ranges::find(vo_buffers_addr, color_buffer.Address()) != vo_buffers_addr.cend();
+}
+
+void Presenter::SetHDR(bool guest_native_hdr) {
+    const auto mode =
+        AutoHdr::ResolveMode(EmulatorSettings.IsHdrAllowed(), swapchain.HasHDR(), guest_native_hdr);
+    const bool want_hdr_swapchain = AutoHdr::RequiresHdrSwapchain(mode);
+    const bool format_changed = swapchain.GetHDR() != want_hdr_swapchain;
+    swapchain.SetHDR(want_hdr_swapchain);
+    if (format_changed) {
+        pp_pass.Create(instance.GetDevice(), swapchain.GetSurfaceFormat().format);
+    }
+    const u32 target_mode = static_cast<u32>(mode);
+    if (pp_settings.hdr != target_mode) {
+        pp_settings.hdr = target_mode;
+    }
 }
 
 void Presenter::RecreateFrame(Frame* frame, u32 width, u32 height) {
@@ -1070,8 +1097,9 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         }
         runtime.FlushBarriers();
     }
+    const bool is_native_hdr = pp_settings.hdr == static_cast<u32>(AutoHdr::Mode::NativeHdr);
     const int aa_mode=Gow3Settings::Get().spatial_aa;
-    const bool aa_used=aa_mode!=0&&!upscaled&&!frame->is_hdr&&
+    const bool aa_used=aa_mode!=0&&!upscaled&&!is_native_hdr&&
         (view_info.format==vk::Format::eR8G8B8A8Srgb||view_info.format==vk::Format::eB8G8R8A8Srgb);
     Gow3Settings::Get().spatial_aa_applied=aa_used;
     if(aa_used) {
@@ -1102,7 +1130,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
             vk::to_string(texture_cache.GetImage(image_id).info.pixel_format).c_str(),
             vk::to_string(view_info.format).c_str(), vk::to_string(frame->format).c_str(),
             static_cast<unsigned>(attribute.attrib.pixel_format));
-        ASSERT_MSG(!frame->is_hdr, "MetalFX spatial currently supports SDR output only");
+        ASSERT_MSG(!is_native_hdr, "MetalFX spatial currently supports SDR and AutoHDR output only");
         metalfx_encoded = view_info.format == vk::Format::eR8G8B8A8Srgb ||
             view_info.format == vk::Format::eB8G8R8A8Srgb ||
             attribute.attrib.pixel_format == Libraries::VideoOut::PixelFormat::A2R10G10B10Srgb;
@@ -1208,14 +1236,14 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
 #ifdef __APPLE__
     // Identity-size sharpening and presentation share one fragment pass. This
     // retains RCAS and its half-precision math without EASU or an RGBA16F trip.
-    if (!frame->is_hdr && !pp_settings.hdr && image_size == vk::Extent2D{frame->width,frame->height} &&
+    if (!is_native_hdr && image_size == vk::Extent2D{frame->width,frame->height} &&
         fsr_settings.use_rcas && HostPasses::FsrPass::IdentityMode() == 0 &&
         attribute.attrib.pixel_format != Libraries::VideoOut::PixelFormat::A2R10G10B10Srgb) {
         presentation_settings.rcas_attenuation = fsr_settings.rcas_attenuation;
     } else
 #endif
         image_view = fsr_pass.Render(cmdbuf, image_view, image_size, {frame->width, frame->height},
-                                     fsr_settings, frame->is_hdr);
+                                     fsr_settings, is_native_hdr);
 
     // Vulkan has no sRGB variant of the 10-bit format, so an A2R10G10B10Srgb buffer reaches
     // the post process pass still sRGB encoded and has to be decoded there instead.
@@ -1622,7 +1650,8 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
             cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
                 vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, capture_barrier);
             const Frame snapshot{.width = extent.width, .height = extent.height,
-                .image = swapchain_image, .format = swapchain.GetSurfaceFormat().format};
+                .image = swapchain_image, .is_hdr = swapchain.GetHDR(),
+                .format = swapchain.GetSurfaceFormat().format};
             CaptureScreenshot(instance, scheduler, cmdbuf, snapshot);
             capture_barrier.srcAccessMask = vk::AccessFlagBits::eTransferRead;
             capture_barrier.dstAccessMask = {};

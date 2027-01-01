@@ -4,6 +4,7 @@
 #pragma once
 
 #include "common/types.h"
+#include "video_core/renderer_vulkan/auto_hdr.h"
 #include "video_core/renderer_vulkan/movie_bars.h"
 #include "video_core/renderer_vulkan/vk_common.h"
 
@@ -18,13 +19,15 @@ public:
     ~PostProcessingPass();
     struct Settings {
         float gamma = 1.0f;
-        u32 hdr = 0;
+        u32 hdr = 0; // Vulkan::AutoHdr::Mode
         u32 srgb_input = 0;
         float rcas_attenuation = -1.0f; // negative: no fused RCAS; vec4 remains at offset 16
         // gow3: the part of the input shown; the rest is drawn black (cutscene bars).
         MovieBars::Rect picture = MovieBars::Whole;
+        float paper_white_nits = AutoHdr::DefaultPaperWhiteNits;
+        float peak_nits = AutoHdr::DefaultPeakNits;
     };
-    static_assert(sizeof(Settings) == 32);
+    static_assert(sizeof(Settings) == 40);
 
     void Create(vk::Device device, vk::Format surface_format);
 

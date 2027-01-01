@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <string>
 #include "common/types.h"
+#include "video_core/renderer_vulkan/auto_hdr.h"
 
 u32 Gow3DisplayRefreshHz(); // gow3gpu.cpp: primary display refresh rate, 60 when unknown
 
@@ -52,7 +53,10 @@ public:
     bool IsCopyGpuBuffers() { static const auto value = Flag("GOW3_COPY_GPU_BUFFERS", false); return value; }
     bool IsDirectMemoryAccessEnabled() { static const auto value = Flag("GOW3_DIRECT_MEMORY_ACCESS", false); return value; }
     bool IsDumpShaders() { static const auto value = Flag("GOW3_DUMP_SHADERS", false); return value; }
-    bool IsHdrAllowed() { static const auto value = Flag("GOW3_HDR", false); return value; }
+    bool IsHdrAllowed() {
+        static const auto value = Vulkan::AutoHdr::ParseFlag(std::getenv("GOW3_HDR"), false);
+        return value;
+    }
     bool IsNullGPU() { static const auto value = Flag("GOW3_NULL_GPU", false); return value; }
     bool IsPatchShaders() { return false; }
     bool IsPipelineCacheArchived() { return false; }
